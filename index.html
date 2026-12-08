@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Christmas Bingo 🎄</title>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b382b;color:white;font-family:Arial,sans-serif;text-align:center;padding:20px}
+h1{color:#ffd66b;font-size:34px}
+.panel{background:#fff;color:#173c2d;border-radius:18px;padding:20px;margin:15px auto;max-width:600px}
+input{padding:12px;border:1px solid #aaa;border-radius:8px;margin:5px;width:90%;max-width:280px;font-size:16px}
+button{background:#d6a83f;color:#173c2d;border:0;padding:13px 22px;border-radius:10px;font-size:16px;font-weight:bold;margin:6px;cursor:pointer}
+button:disabled{opacity:.5}
+.hidden{display:none}
+#board{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-width:420px;margin:15px auto}
+.cell{background:#fff;color:#173c2d;border-radius:8px;aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-size:clamp(15px,4vw,23px);font-weight:bold;cursor:pointer}
+.cell.marked{background:#d6a83f;color:#fff}
+.cell.free{background:#c62828;color:white}
+#drawn{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.ball{background:#d6a83f;color:#173c2d;border-radius:50%;width:35px;height:35px;display:grid;place-items:center;font-weight:bold}
+#wheel{width:260px;height:260px;border-radius:50%;border:8px solid #f5d477;margin:20px auto;background:conic-gradient(#b71c1c 0deg 12deg,#146b43 12deg 24deg,#b71c1c 24deg 36deg,#146b43 36deg 48deg,#b71c1c 48deg 60deg,#146b43 60deg 72deg,#b71c1c 72deg 84deg,#146b43 84deg 96deg,#b71c1c 96deg 108deg,#146b43 108deg 120deg,#b71c1c 120deg 132deg,#146b43 132deg 144deg,#b71c1c 144deg 156deg,#146b43 156deg 168deg,#b71c1c 168deg 180deg,#146b43 180deg 192deg,#b71c1c 192deg 204deg,#146b43 204deg 216deg,#b71c1c 216deg 228deg,#146b43 228deg 240deg,#b71c1c 240deg 252deg,#146b43 252deg 264deg,#b71c1c 264deg 276deg,#146b43 276deg 288deg,#b71c1c 288deg 300deg,#146b43 300deg 312deg,#b71c1c 312deg 324deg,#146b43 324deg 336deg,#b71c1c 336deg 348deg,#146b43 348deg 360deg);transition:transform 4s cubic-bezier(.12,.7,.12,1);position:relative}
+#wheel:after{content:"🎄";position:absolute;inset:40%;background:#fff;border-radius:50%;display:grid;place-items:center;font-size:25px}
+.pointer{font-size:30px;color:#ffd66b;margin-bottom:-25px;position:relative;z-index:2}
+#result{font-size:30px;color:#ffd66b;font-weight:bold}
+.small{font-size:13px;color:#666}
+</style>
+</head>
+<body>
+<h1>🎄 Christmas BINGO 🎅</h1>
+<p>เกมบิงโกคริสต์มาส เล่นพร้อมกันได้หลายคน!</p>
+
+<div class="panel" id="setup">
+  <h2>เข้าร่วมเกม</h2>
+  <input id="playerName" placeholder="ใส่ชื่อผู้เล่น">
+  <br>
+  <button onclick="createRoom()">สร้างห้องใหม่</button>
+  <hr>
+  <input id="roomCode" placeholder="ใส่รหัสห้อง">
+  <br>
+  <button onclick="joinRoom()">เข้าร่วมห้อง</button>
+  <p class="small" id="message"></p>
+</div>
+
+<div class="panel hidden" id="game">
+  <h2>รหัสห้อง: <span id="codeLabel"></span></h2>
+  <p>ผู้เล่น: <span id="nameLabel"></span></p>
+  <p id="hostLabel"></p>
+
+  <h3>🎡 วงล้อสุ่มเลข 1–30</h3>
+  <div class="pointer">▼</div>
+  <div id="wheel"></div>
+  <div id="result">รอหมุนวงล้อ</div>
+  <button id="spinButton" onclick="drawNumber()">🎡 หมุนวงล้อ</button>
+
+  <h3>เลขที่ออกแล้ว</h3>
+  <div id="drawn"></div>
+
+  <h3>🎁 ตาราง BINGO ของคุณ</h3>
+  <div id="board"></div>
+  <p id="winner"></p>
+</div>
+
+<script>
+// นำ Firebase config ของคุณมาใส่แทนข้อความตัวอย่างด้านล่าง
+const firebaseConfig = {
+  apiKey: "ใส่-apiKey-ของคุณ",
+  authDomain: "ใส่-authDomain-ของคุณ",
+  projectId: "bingo-e8686",
+  storageBucket: "ใส่-storageBucket-ของคุณ",
+  messagingSenderId: "ใส่-messagingSenderId-ของคุณ",
+  appId: "ใส่-appId-ของคุณ"
+};
+
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+
+let user = null;
+let roomId = null;
+let isHost = false;
+let playerBoard = [];
+let marked = [];
+let roomData = null;
+let spinning = false;
+let previousSpinId = 0;
+let wheelRotation = 0;
+
+function say(text){
+  document.getElementById("message").textContent = text;
+}
+
+function makeBoard(){
+  const nums = Array.from({length:30},(_,i)=>i+1);
+  for(let i=nums.length-1;i>0;i--){
+    const j=Math.floor(Math.random()*(i+1));
+    [nums[i],nums[j]]=[nums[j],nums[i]];
+  }
+  const board=nums.slice(0,25);
+  board[12]="FREE";
+  return board;
+}
+
+async function startAuth(){
+  if(!auth.currentUser) await auth.signInAnonymously();
+  user=auth.currentUser;
+}
+
+async function createRoom(){
+  try{
+    await startAuth();
+    const name=document.getElementById("playerName").value.trim();
+    if(!name) return say("กรุณาใส่ชื่อก่อนครับ");
+    roomId=Math.random().toString(36).substring(2,7).toUpperCase();
+    isHost=true;
+    playerBoard=makeBoard();
+    marked=["FREE"];
+    await db.collection("rooms").doc(roomId).set({
+      host:user.uid,
+      drawn:[],
+      spinId:0,
+      lastDraw:null,
+      winner:null,
+      createdAt:firebase.firestore.FieldValue.serverTimestamp()
+    });
+    await db.collection("rooms").doc(roomId).collection("players").doc(user.uid).set({
+      name,board:playerBoard
+    });
+    enterGame(name);
+  }catch(e){say("เกิดข้อผิดพลาด: "+e.message)}
+}
+
+async function joinRoom(){
+  try{
+    await startAuth();
+    const name=document.getElementById("playerName").value.trim();
+    const code=document.getElementById("roomCode").value.trim().toUpperCase();
+    if(!name||!code) return say("กรุณาใส่ชื่อและรหัสห้อง");
+    const ref=db.collection("rooms").doc(code);
+    const snap=await ref.get();
+    if(!snap.exists) return say("ไม่พบห้องนี้ กรุณาตรวจสอบรหัส");
+    roomId=code;
+    isHost=false;
+    playerBoard=makeBoard();
+    marked=["FREE"];
+    await ref.collection("players").doc(user.uid).set({
+      name,board:playerBoard
+    });
+    enterGame(name);
+  }catch(e){say("เกิดข้อผิดพลาด: "+e.message)}
+}
+
+function enterGame(name){
+  document.getElementById("setup").classList.add("hidden");
+  document.getElementById("game").classList.remove("hidden");
+  document.getElementById("codeLabel").textContent=roomId;
+  document.getElementById("nameLabel").textContent=name;
+  document.getElementById("hostLabel").textContent=isHost?"👑 คุณเป็นเจ้าของห้อง":"คุณเป็นผู้เล่น";
+  renderBoard();
+  listenRoom();
+}
+
+function renderBoard(){
+  const board=document.getElementById("board");
+  board.innerHTML="";
+  playerBoard.forEach((num,index)=>{
+    const cell=document.createElement("div");
+    cell.className="cell";
+    if(num==="FREE") cell.classList.add("free");
+    if(marked.includes(num)) cell.classList.add("marked");
+    cell.textContent=num==="FREE"?"FREE":num;
+    cell.onclick=()=>toggleMark(num);
+    board.appendChild(cell);
+  });
+}
+
+function toggleMark(num){
+  if(num==="FREE") return;
+  if(!roomData || !roomData.drawn.includes(num)) return;
+  if(marked.includes(num)) marked=marked.filter(x=>x!==num);
+  else marked.push(num);
+  renderBoard();
+  checkBingo();
+}
+
+function listenRoom(){
+  db.collection("rooms").doc(roomId).onSnapshot(async snap=>{
+    if(!snap.exists) return;
+    roomData=snap.data();
+    document.getElementById("drawn").innerHTML=
+      roomData.drawn.map(n=>`<span class="ball">${n}</span>`).join("");
+    document.getElementById("spinButton").disabled=!isHost||spinning||roomData.drawn.length>=30;
+    if(roomData.spinId>previousSpinId){
+      previousSpinId=roomData.spinId;
+      document.getElementById("result").textContent="เลขที่ออก: "+roomData.lastDraw;
+      spinWheel(roomData.lastDraw);
+    }
+    if(roomData.winner){
+      document.getElementById("winner").textContent="🏆 ผู้ชนะคือ "+roomData.winner;
+    }
+    checkBingo();
+  });
+}
+
+function spinWheel(number){
+  spinning=true;
+  document.getElementById("spinButton").disabled=true;
+  const step=360/30;
+  const target=360*5+(360-(number-.5)*step);
+  wheelRotation+=target;
+  document.getElementById("wheel").style.transform=`rotate(${wheelRotation}deg)`;
+  setTimeout(()=>{
+    spinning=false;
+    document.getElementById("spinButton").disabled=!isHost||roomData.drawn.length>=30;
+  },4100);
+}
+
+async function drawNumber(){
+  if(!isHost||spinning) return;
+  try{
+    const ref=db.collection("rooms").doc(roomId);
+    await db.runTransaction(async tx=>{
+      const snap=await tx.get(ref);
+      const data=snap.data();
+      if(data.host!==user.uid) throw new Error("เฉพาะเจ้าของห้องเท่านั้นที่หมุนได้");
+      if(data.drawn.length>=30) throw new Error("เลขออกครบแล้ว");
+      const remaining=Array.from({length:30},(_,i)=>i+1).filter(n=>!data.drawn.includes(n));
+      const number=remaining[Math.floor(Math.random()*remaining.length)];
+      tx.update(ref,{
+        drawn:[...data.drawn,number],
+        lastDraw:number,
+        spinId:(data.spinId||0)+1
+      });
+    });
+  }catch(e){alert(e.message)}
+}
+
+async function checkBingo(){
+  if(!roomData||roomData.winner) return;
+  const lines=[
+    [0,1,2,3,4],[5,6,7,8,9],[10,11,12,13,14],
+    [15,16,17,18,19],[20,21,22,23,24],
+    [0,5,10,15,20],[1,6,11,16,21],[2,7,12,17,22],
+    [3,8,13,18,23],[4,9,14,19,24],
+    [0,6,12,18,24],[4,8,12,16,20]
+  ];
+  const won=lines.some(line=>line.every(i=>marked.includes(playerBoard[i])));
+  if(won){
+    const ref=db.collection("rooms").doc(roomId);
+    await db.runTransaction(async tx=>{
+      const snap=await tx.get(ref);
+      if(!snap.data().winner){
+        const player=await db.collection("rooms").doc(roomId).collection("players").doc(user.uid).get();
+        tx.update(ref,{winner:player.data().name});
+      }
+    });
+  }
+}
+</script>
+</body>
+</html>
